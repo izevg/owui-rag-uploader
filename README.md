@@ -29,4 +29,8 @@ docker compose up --build
 
 - `data/<collection-uuid>/` — drop files here; folder name must be a **UUID v4** matching the OWUI knowledge id.
 
-Long-running ingests: increase `STALE_INGEST_TIMEOUT_MINUTES` if a file can legitimately stay in `uploading` / `processing_*` longer than the default (stale rows are marked `failed_network` so the UI does not hang forever).
+**Stale recovery:** rows stuck in `uploading` / `processing_owui` / `adding_to_collection` without progress longer than `STALE_INGEST_TIMEOUT_MINUTES` are marked `failed_network`. While **waiting for OWUI file processing**, the worker refreshes `updated_at` on each poll, so long polls do not trip stale by themselves. For **very large uploads** over HTTP, increase the timeout if your network can exceed it before the row is promoted to `processing_owui`.
+
+**Architecture (v1):** flat modules under `owui_uploader/` (domain, `db/`, `adapters/`, `workers/`, `routers/`, `ui/`). No DI container; boundaries are enforced lightly via `import-linter`.
+
+**Taskiq:** ingest tasks use `with_task_id("ingest-file-{id}")` so duplicate kicks share a stable id where the broker supports it; queue semantics remain broker-specific.

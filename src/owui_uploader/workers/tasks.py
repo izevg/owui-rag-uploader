@@ -35,18 +35,27 @@ async def _fail(
     collection_id: str,
     status: FileStatus,
     message: str,
+    *,
+    expect_current: FileStatus,
+    cid: str,
 ) -> None:
     async with async_session_maker() as session:
         repo = FileRepository(session)
-        await repo.set_status(file_id, status, error=message)
-    await _emit(file_id, collection_id, status, message)
+        ok = await repo.set_status(file_id, status, error=message, expect_current=expect_current)
+    if ok:
+        await _emit(file_id, collection_id, status, message)
+    else:
+        logger.warning(
+            "[%s] _fail skipped (row not in %s; likely stale recovery race)",
+            cid,
+            expect_current.value,
+        )
 
 
 @broker.task(task_name="ingest_file")
 async def ingest_file(file_id: int) -> None:
     settings = get_settings()
     cid = f"ingest-{file_id}"
-    client = OwuiClient(settings, correlation_id=cid)
 
     async with async_session_maker() as session:
         repo = FileRepository(session)
@@ -78,52 +87,129 @@ async def ingest_file(file_id: int) -> None:
             return
         collection_id = claimed.collection_id
 
+    client = OwuiClient(settings, correlation_id=cid)
+
     await _emit(file_id, collection_id, FileStatus.UPLOADING, None)
+
+    async with async_session_maker() as session:
+        repo = FileRepository(session)
+        await repo.touch_updated_at(file_id)
 
     try:
         owui_id = await client.upload_file(abs_path)
     except OwuiNetworkError as e:
         logger.warning("[%s] upload network error: %s", cid, e)
-        await _fail(file_id, collection_id, FileStatus.FAILED_NETWORK, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_NETWORK,
+            str(e),
+            expect_current=FileStatus.UPLOADING,
+            cid=cid,
+        )
         return
     except OwuiError as e:
         logger.warning("[%s] upload failed: %s", cid, e)
-        await _fail(file_id, collection_id, FileStatus.FAILED_OWUI, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_OWUI,
+            str(e),
+            expect_current=FileStatus.UPLOADING,
+            cid=cid,
+        )
         return
 
     async with async_session_maker() as session:
         repo = FileRepository(session)
-        await repo.set_owui_file_id(file_id, owui_id)
-        await repo.set_status(file_id, FileStatus.PROCESSING_OWUI, error=None)
+        promoted = await repo.promote_after_upload(file_id, owui_id)
+    if not promoted:
+        logger.warning(
+            "[%s] promote_after_upload skipped (not UPLOADING; possible stale recovery)",
+            cid,
+        )
+        return
 
     await _emit(file_id, collection_id, FileStatus.PROCESSING_OWUI, None)
 
+    async def _poll_tick() -> None:
+        async with async_session_maker() as s:
+            r = FileRepository(s)
+            await r.touch_updated_at(file_id)
+
     try:
-        await client.wait_processing_complete(owui_id)
+        await client.wait_processing_complete(owui_id, on_poll_tick=_poll_tick)
     except OwuiNetworkError as e:
-        await _fail(file_id, collection_id, FileStatus.FAILED_NETWORK, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_NETWORK,
+            str(e),
+            expect_current=FileStatus.PROCESSING_OWUI,
+            cid=cid,
+        )
         return
     except OwuiError as e:
-        await _fail(file_id, collection_id, FileStatus.FAILED_OWUI, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_OWUI,
+            str(e),
+            expect_current=FileStatus.PROCESSING_OWUI,
+            cid=cid,
+        )
         return
 
     async with async_session_maker() as session:
         repo = FileRepository(session)
-        await repo.set_status(file_id, FileStatus.ADDING_TO_COLLECTION, error=None)
+        ok = await repo.set_status(
+            file_id,
+            FileStatus.ADDING_TO_COLLECTION,
+            error=None,
+            expect_current=FileStatus.PROCESSING_OWUI,
+        )
+    if not ok:
+        logger.warning(
+            "[%s] skip add-to-knowledge (not PROCESSING_OWUI)",
+            cid,
+        )
+        return
 
     await _emit(file_id, collection_id, FileStatus.ADDING_TO_COLLECTION, None)
 
     try:
         await client.add_file_to_knowledge(collection_id, owui_id)
     except OwuiNetworkError as e:
-        await _fail(file_id, collection_id, FileStatus.FAILED_NETWORK, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_NETWORK,
+            str(e),
+            expect_current=FileStatus.ADDING_TO_COLLECTION,
+            cid=cid,
+        )
         return
     except OwuiError as e:
-        await _fail(file_id, collection_id, FileStatus.FAILED_OWUI, str(e))
+        await _fail(
+            file_id,
+            collection_id,
+            FileStatus.FAILED_OWUI,
+            str(e),
+            expect_current=FileStatus.ADDING_TO_COLLECTION,
+            cid=cid,
+        )
         return
 
     async with async_session_maker() as session:
         repo = FileRepository(session)
-        await repo.set_status(file_id, FileStatus.COMPLETED, error=None)
+        ok = await repo.set_status(
+            file_id,
+            FileStatus.COMPLETED,
+            error=None,
+            expect_current=FileStatus.ADDING_TO_COLLECTION,
+        )
+    if not ok:
+        logger.warning("[%s] skip completed (not ADDING_TO_COLLECTION)", cid)
+        return
 
     await _emit(file_id, collection_id, FileStatus.COMPLETED, None)

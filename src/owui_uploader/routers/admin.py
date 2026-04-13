@@ -12,6 +12,7 @@ from owui_uploader.deps import SessionDep
 from owui_uploader.services.redis_events import publish_file_event
 from owui_uploader.services.scanner import scan_data_directory
 from owui_uploader.services.stale_recovery import run_stale_recovery
+from owui_uploader.ui.labels import FILE_STATUS_DISPLAY, label_file_status
 from owui_uploader.workers.tasks import ingest_file
 
 router = APIRouter(tags=["admin"])
@@ -34,6 +35,8 @@ async def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
             "files": rows,
             "data_dir": str(settings.data_dir.resolve()),
             "title": "OWUI RAG Uploader",
+            "status_label": label_file_status,
+            "status_labels": FILE_STATUS_DISPLAY,
         },
     )
 

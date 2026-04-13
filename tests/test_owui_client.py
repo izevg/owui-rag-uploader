@@ -39,7 +39,13 @@ async def test_upload_and_poll_and_add_happy_path(settings: Settings, tmp_path: 
     client = OwuiClient(settings)
     fid = await client.upload_file(f)
     assert fid == "file-1"
-    await client.wait_processing_complete(fid)
+    ticks: list[int] = []
+
+    async def tick() -> None:
+        ticks.append(1)
+
+    await client.wait_processing_complete(fid, on_poll_tick=tick)
+    assert len(ticks) >= 1
     out = await client.add_file_to_knowledge("k1", fid)
     assert out == {"ok": True}
 

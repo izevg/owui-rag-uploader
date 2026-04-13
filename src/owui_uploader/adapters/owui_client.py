@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -78,11 +79,19 @@ class OwuiClient:
             raise OwuiError("Upload response missing id")
         return str(file_id)
 
-    async def wait_processing_complete(self, owui_file_id: str) -> None:
+    async def wait_processing_complete(
+        self,
+        owui_file_id: str,
+        *,
+        on_poll_tick: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Poll OWUI until completed/failed. on_poll_tick refreshes DB liveness each loop."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._poll_timeout
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
+                if on_poll_tick is not None:
+                    await on_poll_tick()
                 if loop.time() > deadline:
                     raise OwuiError("File processing timed out")
                 try:

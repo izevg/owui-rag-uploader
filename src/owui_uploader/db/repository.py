@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, select, update
@@ -16,6 +17,13 @@ class FileRepository:
     async def get_by_id(self, file_id: int) -> FileRecord | None:
         result = await self._session.execute(select(FileRecord).where(FileRecord.id == file_id))
         return result.scalar_one_or_none()
+
+    async def touch_updated_at(self, file_id: int) -> None:
+        """Refresh liveness timestamp (long OWUI poll / upload)."""
+        await self._session.execute(
+            update(FileRecord).where(FileRecord.id == file_id).values(updated_at=datetime.now(UTC))
+        )
+        await self._session.commit()
 
     async def fail_unprocessed_missing_file(self, file_id: int, *, error: str) -> bool:
         """Mark UNPROCESSED row as FAILED_POLICY if file missing (no claim)."""
@@ -56,21 +64,48 @@ class FileRepository:
         return await self.get_by_id(file_id)
 
     async def set_status(
-        self, file_id: int, status: FileStatus, *, error: str | None = None
-    ) -> None:
+        self,
+        file_id: int,
+        status: FileStatus,
+        *,
+        error: str | None = None,
+        expect_current: FileStatus | None = None,
+    ) -> bool:
         values: dict[str, Any] = {"status": status.value}
         if error is not None:
             values["last_error"] = error
-        await self._session.execute(
-            update(FileRecord).where(FileRecord.id == file_id).values(**values)
-        )
+        stmt = update(FileRecord).where(FileRecord.id == file_id)
+        if expect_current is not None:
+            stmt = stmt.where(FileRecord.status == expect_current.value)
+        result = cast(CursorResult[Any], await self._session.execute(stmt.values(**values)))
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return False
         await self._session.commit()
+        return True
 
-    async def set_owui_file_id(self, file_id: int, owui_file_id: str) -> None:
-        await self._session.execute(
-            update(FileRecord).where(FileRecord.id == file_id).values(owui_file_id=owui_file_id)
+    async def promote_after_upload(self, file_id: int, owui_file_id: str) -> bool:
+        """UPLOADING -> PROCESSING_OWUI with owui_file_id (single atomic update)."""
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(FileRecord)
+                .where(
+                    FileRecord.id == file_id,
+                    FileRecord.status == FileStatus.UPLOADING.value,
+                )
+                .values(
+                    owui_file_id=owui_file_id,
+                    status=FileStatus.PROCESSING_OWUI.value,
+                    last_error=None,
+                )
+            ),
         )
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return False
         await self._session.commit()
+        return True
 
     async def list_by_collection(self, collection_id: str) -> list[FileRecord]:
         result = await self._session.execute(
