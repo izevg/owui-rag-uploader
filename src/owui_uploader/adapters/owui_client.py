@@ -36,6 +36,9 @@ class OwuiClient:
         self._token = settings.webui_token
         self._poll_interval = settings.owui_poll_interval_sec
         self._poll_timeout = settings.owui_poll_timeout_sec
+        self._upload_timeout = settings.owui_upload_timeout_sec
+        self._add_timeout = settings.owui_add_timeout_sec
+        self._status_req_timeout = settings.owui_status_request_timeout_sec
         self._cid = correlation_id
 
     def _log(self, level: int, msg: str, *args: object) -> None:
@@ -58,7 +61,7 @@ class OwuiClient:
         except OSError as e:
             raise OwuiError(f"Cannot read file: {e}") from e
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=self._upload_timeout) as client:
                 response = await client.post(
                     f"{self._base}/api/v1/files/",
                     headers=self._headers(),
@@ -88,7 +91,7 @@ class OwuiClient:
         """Poll OWUI until completed/failed. on_poll_tick refreshes DB liveness each loop."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._poll_timeout
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=self._status_req_timeout) as client:
             while True:
                 if on_poll_tick is not None:
                     await on_poll_tick()
@@ -113,7 +116,7 @@ class OwuiClient:
 
     async def add_file_to_knowledge(self, knowledge_id: str, file_id: str) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with httpx.AsyncClient(timeout=self._add_timeout) as client:
                 response = await client.post(
                     f"{self._base}/api/v1/knowledge/{knowledge_id}/file/add",
                     headers=self._headers(json_body=True),

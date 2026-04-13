@@ -12,9 +12,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./data")
     owui_poll_interval_sec: float = 2.0
-    owui_poll_timeout_sec: float = 300.0
-    # Rows stuck in uploading/processing_* longer than this are marked failed_network (recovery).
-    stale_ingest_timeout_minutes: float = 15.0
+    # Max wall-clock time to wait for OWUI file processing (poll loop), default 30 min.
+    owui_poll_timeout_sec: float = 1800.0
+    # httpx timeouts for single long requests (default 30 min each).
+    owui_upload_timeout_sec: float = 1800.0
+    owui_add_timeout_sec: float = 1800.0
+    # Per-request GET /process/status (each poll); total wait is owui_poll_timeout_sec.
+    owui_status_request_timeout_sec: float = 120.0
+    # Inflight rows without matching progress longer than this → failed_network. Default 120m so
+    # a 30m upload + 30m add without mid-row DB touch does not false-positive (see README).
+    stale_ingest_timeout_minutes: float = 120.0
 
 
 def get_settings() -> Settings:

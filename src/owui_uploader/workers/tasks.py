@@ -177,6 +177,10 @@ async def ingest_file(file_id: int) -> None:
 
     await _emit(file_id, collection_id, FileStatus.ADDING_TO_COLLECTION, None)
 
+    async with async_session_maker() as session:
+        repo = FileRepository(session)
+        await repo.touch_updated_at(file_id)
+
     try:
         await client.add_file_to_knowledge(collection_id, owui_id)
     except OwuiNetworkError as e:

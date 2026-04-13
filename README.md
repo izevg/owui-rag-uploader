@@ -29,7 +29,9 @@ docker compose up --build
 
 - `data/<collection-uuid>/` — drop files here; folder name must be a **UUID v4** matching the OWUI knowledge id.
 
-**Stale recovery:** rows stuck in `uploading` / `processing_owui` / `adding_to_collection` without progress longer than `STALE_INGEST_TIMEOUT_MINUTES` are marked `failed_network`. While **waiting for OWUI file processing**, the worker refreshes `updated_at` on each poll, so long polls do not trip stale by themselves. For **very large uploads** over HTTP, increase the timeout if your network can exceed it before the row is promoted to `processing_owui`.
+**Timeouts (defaults align with ~30 min per phase):** `OWUI_UPLOAD_TIMEOUT_SEC`, `OWUI_ADD_TIMEOUT_SEC`, and `OWUI_POLL_TIMEOUT_SEC` default to **1800** seconds (30 minutes). `OWUI_STATUS_REQUEST_TIMEOUT_SEC` is only the per-request GET timeout for `/process/status` (the overall processing wait is `OWUI_POLL_TIMEOUT_SEC`).
+
+**Stale recovery:** rows stuck in `uploading` / `processing_owui` / `adding_to_collection` without progress longer than `STALE_INGEST_TIMEOUT_MINUTES` are marked `failed_network`. Defaults: **120** minutes so a 30‑minute upload or add without intermediate DB touches does not false‑positive; processing uses poll heartbeats. Tune all of these in `.env` if your OWUI is slower or faster.
 
 **Architecture (v1):** flat modules under `owui_uploader/` (domain, `db/`, `adapters/`, `workers/`, `routers/`, `ui/`). No DI container; boundaries are enforced lightly via `import-linter`.
 
