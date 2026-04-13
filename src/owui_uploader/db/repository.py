@@ -9,10 +9,6 @@ from owui_uploader.db.models import FileRecord
 from owui_uploader.domain.file_status import FileStatus
 
 
-def _parse_status(value: str) -> FileStatus:
-    return FileStatus(value)
-
-
 class FileRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -20,6 +16,25 @@ class FileRepository:
     async def get_by_id(self, file_id: int) -> FileRecord | None:
         result = await self._session.execute(select(FileRecord).where(FileRecord.id == file_id))
         return result.scalar_one_or_none()
+
+    async def fail_unprocessed_missing_file(self, file_id: int, *, error: str) -> bool:
+        """Mark UNPROCESSED row as FAILED_POLICY if file missing (no claim)."""
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(FileRecord)
+                .where(
+                    FileRecord.id == file_id,
+                    FileRecord.status == FileStatus.UNPROCESSED.value,
+                )
+                .values(status=FileStatus.FAILED_POLICY.value, last_error=error)
+            ),
+        )
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return False
+        await self._session.commit()
+        return True
 
     async def try_claim_for_ingest(self, file_id: int) -> FileRecord | None:
         """Atomically move UNPROCESSED -> UPLOADING if still eligible. Returns row or None."""

@@ -6,7 +6,7 @@ from owui_uploader.adapters.owui_client import OwuiClient, OwuiError, OwuiNetwor
 from owui_uploader.config import get_settings
 from owui_uploader.db.repository import FileRepository
 from owui_uploader.db.session import async_session_maker
-from owui_uploader.domain.file_status import FileStatus
+from owui_uploader.domain.file_status import FileStatus, is_terminal
 from owui_uploader.services.redis_events import publish_file_event
 from owui_uploader.workers.broker import broker
 
@@ -45,38 +45,49 @@ async def _fail(
 @broker.task(task_name="ingest_file")
 async def ingest_file(file_id: int) -> None:
     settings = get_settings()
-    client = OwuiClient(settings)
+    cid = f"ingest-{file_id}"
+    client = OwuiClient(settings, correlation_id=cid)
 
     async with async_session_maker() as session:
         repo = FileRepository(session)
+        row = await repo.get_by_id(file_id)
+        if row is None:
+            logger.info("[%s] ingest skipped (no row)", cid)
+            return
+        st = FileStatus(row.status)
+        if is_terminal(st):
+            logger.info("[%s] ingest skipped (terminal %s)", cid, st.value)
+            return
+        if st != FileStatus.UNPROCESSED:
+            logger.info("[%s] ingest skipped (status=%s)", cid, st.value)
+            return
+
+        collection_id = row.collection_id
+        rel = row.relative_path
+        abs_path = (settings.data_dir / collection_id / rel).resolve()
+
+        if not abs_path.is_file():
+            err = "File not found on disk before claim"
+            if await repo.fail_unprocessed_missing_file(file_id, error=err):
+                await _emit(file_id, collection_id, FileStatus.FAILED_POLICY, err)
+            return
+
         claimed = await repo.try_claim_for_ingest(file_id)
         if claimed is None:
-            logger.info("ingest skipped (not claimable): file_id=%s", file_id)
+            logger.info("[%s] ingest skipped (not claimable)", cid)
             return
         collection_id = claimed.collection_id
-        rel = claimed.relative_path
-
-    abs_path = (settings.data_dir / collection_id / rel).resolve()
-
-    if not abs_path.is_file():
-        await _fail(
-            file_id,
-            collection_id,
-            FileStatus.FAILED_POLICY,
-            "File not found on disk after claim",
-        )
-        return
 
     await _emit(file_id, collection_id, FileStatus.UPLOADING, None)
 
     try:
         owui_id = await client.upload_file(abs_path)
     except OwuiNetworkError as e:
-        logger.warning("upload network error: %s", e)
+        logger.warning("[%s] upload network error: %s", cid, e)
         await _fail(file_id, collection_id, FileStatus.FAILED_NETWORK, str(e))
         return
     except OwuiError as e:
-        logger.warning("upload failed: %s", e)
+        logger.warning("[%s] upload failed: %s", cid, e)
         await _fail(file_id, collection_id, FileStatus.FAILED_OWUI, str(e))
         return
 

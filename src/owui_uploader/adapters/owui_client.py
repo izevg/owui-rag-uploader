@@ -11,6 +11,10 @@ from owui_uploader.config import Settings
 
 logger = logging.getLogger(__name__)
 
+# Open WebUI process/status API payload values (strings).
+OWUI_FILE_STATUS_COMPLETED = "completed"
+OWUI_FILE_STATUS_FAILED = "failed"
+
 
 class OwuiError(Exception):
     """OWUI API returned an error."""
@@ -21,11 +25,22 @@ class OwuiNetworkError(OwuiError):
 
 
 class OwuiClient:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
         self._base = settings.webui_url.rstrip("/")
         self._token = settings.webui_token
         self._poll_interval = settings.owui_poll_interval_sec
         self._poll_timeout = settings.owui_poll_timeout_sec
+        self._cid = correlation_id
+
+    def _log(self, level: int, msg: str, *args: object) -> None:
+        if self._cid:
+            msg = f"[cid={self._cid}] {msg}"
+        logger.log(level, msg, *args)
 
     def _headers(self, *, json_body: bool = False) -> dict[str, str]:
         h: dict[str, str] = {
@@ -51,7 +66,11 @@ class OwuiClient:
         except httpx.HTTPError as e:
             raise OwuiNetworkError(f"Upload request failed: {e}") from e
         if response.status_code != 200:
-            logger.warning("upload failed: %s", response.text)
+            self._log(
+                logging.WARNING,
+                "upload failed: %s",
+                response.text,
+            )
             raise OwuiError(f"Upload failed: {response.status_code} {response.text}")
         data: dict[str, Any] = response.json()
         file_id = data.get("id")
@@ -76,9 +95,9 @@ class OwuiClient:
                     raise OwuiNetworkError(f"Status poll failed: {e}") from e
                 data: dict[str, Any] = response.json()
                 status = data.get("status")
-                if status == "completed":
+                if status == OWUI_FILE_STATUS_COMPLETED:
                     return
-                if status == "failed":
+                if status == OWUI_FILE_STATUS_FAILED:
                     err = data.get("error", "unknown")
                     raise OwuiError(f"Processing failed: {err}")
                 await asyncio.sleep(self._poll_interval)

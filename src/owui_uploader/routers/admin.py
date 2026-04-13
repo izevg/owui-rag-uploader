@@ -11,6 +11,7 @@ from owui_uploader.db.repository import FileRepository
 from owui_uploader.deps import SessionDep
 from owui_uploader.services.redis_events import publish_file_event
 from owui_uploader.services.scanner import scan_data_directory
+from owui_uploader.services.stale_recovery import run_stale_recovery
 from owui_uploader.workers.tasks import ingest_file
 
 router = APIRouter(tags=["admin"])
@@ -23,6 +24,7 @@ def _templates(request: Request) -> Jinja2Templates:
 @router.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
     settings = get_settings()
+    await run_stale_recovery(settings)
     repo = FileRepository(session)
     rows = await repo.list_all_files()
     return _templates(request).TemplateResponse(
@@ -39,6 +41,7 @@ async def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
 @router.post("/admin/scan", status_code=status.HTTP_303_SEE_OTHER)
 async def admin_scan(session: SessionDep) -> RedirectResponse:
     settings = get_settings()
+    await run_stale_recovery(settings)
     await scan_data_directory(session, settings)
     await publish_file_event({"type": "scan_complete"})
     return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
@@ -46,7 +49,7 @@ async def admin_scan(session: SessionDep) -> RedirectResponse:
 
 @router.post("/admin/files/{file_id}/ingest", status_code=status.HTTP_303_SEE_OTHER)
 async def admin_ingest_one(file_id: int) -> RedirectResponse:
-    await ingest_file.kiq(file_id)
+    await ingest_file.kicker().with_task_id(f"ingest-file-{file_id}").kiq(file_id)
     return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -54,5 +57,5 @@ async def admin_ingest_one(file_id: int) -> RedirectResponse:
 async def admin_ingest_collection(collection_id: str, session: SessionDep) -> RedirectResponse:
     repo = FileRepository(session)
     for fid in await repo.list_unprocessed_ids(collection_id):
-        await ingest_file.kiq(fid)
+        await ingest_file.kicker().with_task_id(f"ingest-file-{fid}").kiq(fid)
     return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)

@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     owui_poll_interval_sec: float = 2.0
     owui_poll_timeout_sec: float = 300.0
+    # Rows stuck in uploading/processing_* longer than this are marked failed_network (recovery).
+    stale_ingest_timeout_minutes: float = 15.0
 
 
 def get_settings() -> Settings:

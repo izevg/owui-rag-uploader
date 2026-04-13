@@ -47,7 +47,7 @@
 {% endfor %}
 
 <script>
-  const es = new EventSource("/events/stream");
+  const es = new EventSource("/events");
   es.onmessage = function (ev) {
     try {
       const d = JSON.parse(ev.data);

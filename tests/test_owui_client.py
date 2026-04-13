@@ -57,6 +57,17 @@ async def test_upload_http_error(settings: Settings, tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_add_to_knowledge_premature_returns_400(settings: Settings) -> None:
+    respx.post("http://owui/api/v1/knowledge/k1/file/add").mock(
+        return_value=httpx.Response(400, text="processing not complete")
+    )
+    client = OwuiClient(settings, correlation_id="t-add")
+    with pytest.raises(OwuiError, match="Add to knowledge failed: 400"):
+        await client.add_file_to_knowledge("k1", "file-1")
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_upload_network_error(settings: Settings, tmp_path: Path) -> None:
     f = tmp_path / "c.txt"
     f.write_bytes(b"x")

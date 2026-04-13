@@ -36,17 +36,29 @@ def may_enqueue_ingest(status: FileStatus) -> bool:
 
 
 def may_transition_to(current: FileStatus, target: FileStatus) -> bool:
-    """Validate FSM transitions used by the worker."""
+    """Document expected transitions (worker + stale recovery). Not enforced at runtime."""
     allowed: dict[FileStatus, frozenset[FileStatus]] = {
-        FileStatus.UNPROCESSED: frozenset({FileStatus.UPLOADING}),
+        FileStatus.UNPROCESSED: frozenset({FileStatus.UPLOADING, FileStatus.FAILED_POLICY}),
         FileStatus.UPLOADING: frozenset(
-            {FileStatus.PROCESSING_OWUI, FileStatus.FAILED_NETWORK, FileStatus.FAILED_OWUI}
+            {
+                FileStatus.PROCESSING_OWUI,
+                FileStatus.FAILED_NETWORK,
+                FileStatus.FAILED_OWUI,
+            }
         ),
         FileStatus.PROCESSING_OWUI: frozenset(
-            {FileStatus.ADDING_TO_COLLECTION, FileStatus.FAILED_OWUI}
+            {
+                FileStatus.ADDING_TO_COLLECTION,
+                FileStatus.FAILED_OWUI,
+                FileStatus.FAILED_NETWORK,
+            }
         ),
         FileStatus.ADDING_TO_COLLECTION: frozenset(
-            {FileStatus.COMPLETED, FileStatus.FAILED_OWUI, FileStatus.FAILED_POLICY}
+            {
+                FileStatus.COMPLETED,
+                FileStatus.FAILED_OWUI,
+                FileStatus.FAILED_NETWORK,
+            }
         ),
     }
     return target in allowed.get(current, frozenset())

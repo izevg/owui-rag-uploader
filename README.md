@@ -27,4 +27,6 @@ docker compose up --build
 
 ## Layout
 
-- `data/<collection-uuid>/` — drop files here; folder name must be the OWUI knowledge id.
+- `data/<collection-uuid>/` — drop files here; folder name must be a **UUID v4** matching the OWUI knowledge id.
+
+Long-running ingests: increase `STALE_INGEST_TIMEOUT_MINUTES` if a file can legitimately stay in `uploading` / `processing_*` longer than the default (stale rows are marked `failed_network` so the UI does not hang forever).

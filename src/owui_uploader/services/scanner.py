@@ -11,11 +11,12 @@ from owui_uploader.domain.file_status import FileStatus, is_terminal
 
 
 def is_valid_uuid_dir(name: str) -> bool:
+    """Folder name must be a UUID v4 (knowledge id in Open WebUI)."""
     try:
-        uuid.UUID(name)
+        u = uuid.UUID(name)
     except ValueError:
         return False
-    return True
+    return u.version == 4
 
 
 async def scan_data_directory(session: AsyncSession, settings: Settings) -> list[str]:

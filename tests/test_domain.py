@@ -15,4 +15,5 @@ def test_may_enqueue_only_unprocessed() -> None:
 
 def test_fsm_transitions() -> None:
     assert may_transition_to(FileStatus.UNPROCESSED, FileStatus.UPLOADING) is True
+    assert may_transition_to(FileStatus.UNPROCESSED, FileStatus.FAILED_POLICY) is True
     assert may_transition_to(FileStatus.UNPROCESSED, FileStatus.COMPLETED) is False

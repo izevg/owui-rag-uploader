@@ -40,3 +40,4 @@ async def test_scan_registers_new_file(tmp_path) -> None:
 def test_uuid_dir_validation() -> None:
     assert is_valid_uuid_dir(str(uuid.uuid4())) is True
     assert is_valid_uuid_dir("not-a-uuid") is False
+    assert is_valid_uuid_dir(str(uuid.uuid3(uuid.NAMESPACE_DNS, "x"))) is False
