@@ -1,0 +1,42 @@
+version: "3"
+
+vars:
+  PYTHONPATH: src
+
+tasks:
+  install:
+    desc: Install deps with uv (including dev)
+    cmds:
+      - uv sync --all-extras
+
+  dev:
+    desc: Run API with reload (requires Redis + worker separately)
+    cmds:
+      - PYTHONPATH=src uv run uvicorn owui_uploader.main:app --reload --host 0.0.0.0 --port 8080
+
+  worker:
+    desc: Run Taskiq worker
+    cmds:
+      - PYTHONPATH=src uv run taskiq worker owui_uploader.workers.broker:broker owui_uploader.workers.tasks
+
+  lint:
+    cmds:
+      - PYTHONPATH=src uv run ruff check src tests
+      - PYTHONPATH=src uv run ruff format --check src tests
+
+  lint-fix:
+    cmds:
+      - PYTHONPATH=src uv run ruff check --fix src tests
+      - PYTHONPATH=src uv run ruff format src tests
+
+  test:
+    cmds:
+      - PYTHONPATH=src uv run pytest tests -q
+
+  mypy:
+    cmds:
+      - PYTHONPATH=src uv run mypy src/owui_uploader
+
+  import-boundary:
+    cmds:
+      - PYTHONPATH=src uv run lint-imports

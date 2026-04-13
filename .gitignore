@@ -1,0 +1,17 @@
+.venv/
+.cursor/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/test_app.db
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.env
+data/*/
+!data/.gitkeep
+*.db
+/var/
+.DS_Store

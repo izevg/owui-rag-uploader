@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from owui_uploader.db.models import FileRecord
+from owui_uploader.domain.file_status import FileStatus
+
+
+def _parse_status(value: str) -> FileStatus:
+    return FileStatus(value)
+
+
+class FileRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, file_id: int) -> FileRecord | None:
+        result = await self._session.execute(select(FileRecord).where(FileRecord.id == file_id))
+        return result.scalar_one_or_none()
+
+    async def try_claim_for_ingest(self, file_id: int) -> FileRecord | None:
+        """Atomically move UNPROCESSED -> UPLOADING if still eligible. Returns row or None."""
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(FileRecord)
+                .where(
+                    FileRecord.id == file_id,
+                    FileRecord.status == FileStatus.UNPROCESSED.value,
+                )
+                .values(status=FileStatus.UPLOADING.value)
+            ),
+        )
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return None
+        await self._session.commit()
+        return await self.get_by_id(file_id)
+
+    async def set_status(
+        self, file_id: int, status: FileStatus, *, error: str | None = None
+    ) -> None:
+        values: dict[str, Any] = {"status": status.value}
+        if error is not None:
+            values["last_error"] = error
+        await self._session.execute(
+            update(FileRecord).where(FileRecord.id == file_id).values(**values)
+        )
+        await self._session.commit()
+
+    async def set_owui_file_id(self, file_id: int, owui_file_id: str) -> None:
+        await self._session.execute(
+            update(FileRecord).where(FileRecord.id == file_id).values(owui_file_id=owui_file_id)
+        )
+        await self._session.commit()
+
+    async def list_by_collection(self, collection_id: str) -> list[FileRecord]:
+        result = await self._session.execute(
+            select(FileRecord)
+            .where(FileRecord.collection_id == collection_id)
+            .order_by(FileRecord.id)
+        )
+        return list(result.scalars().all())
+
+    async def list_collections(self) -> list[str]:
+        from sqlalchemy import distinct
+
+        result = await self._session.execute(select(distinct(FileRecord.collection_id)))
+        return [r[0] for r in result.all()]
+
+    async def list_unprocessed_ids(self, collection_id: str) -> list[int]:
+        result = await self._session.execute(
+            select(FileRecord.id).where(
+                FileRecord.collection_id == collection_id,
+                FileRecord.status == FileStatus.UNPROCESSED.value,
+            )
+        )
+        return [r[0] for r in result.all()]
+
+    async def list_all_files(self) -> list[FileRecord]:
+        result = await self._session.execute(
+            select(FileRecord).order_by(FileRecord.collection_id, FileRecord.id)
+        )
+        return list(result.scalars().all())

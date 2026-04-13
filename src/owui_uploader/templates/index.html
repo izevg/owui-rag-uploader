@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="toolbar">
+  <form method="post" action="/admin/scan">
+    <button type="submit">Scan data folder</button>
+  </form>
+  <p class="hint">Create <code>data/&lt;knowledge-uuid&gt;/</code> and drop files, then scan.</p>
+</section>
+
+{% for collection_id, group in files|groupby('collection_id') %}
+<section class="collection" data-collection="{{ collection_id }}">
+  <div class="collection-head">
+    <h2>Collection <code>{{ collection_id }}</code></h2>
+    <form method="post" action="/admin/collections/{{ collection_id }}/ingest-all">
+      <button type="submit">Ingest all unprocessed</button>
+    </form>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Path</th>
+        <th>Size</th>
+        <th class="status">Status</th>
+        <th>OWUI file</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for f in group %}
+      <tr data-file-id="{{ f.id }}">
+        <td class="mono">{{ f.relative_path }}</td>
+        <td>{{ f.size_bytes }}</td>
+        <td class="status-cell"><span class="status">{{ f.status }}</span></td>
+        <td class="mono owui-id">{% if f.owui_file_id %}{{ f.owui_file_id }}{% else %}—{% endif %}</td>
+        <td>
+          <form method="post" action="/admin/files/{{ f.id }}/ingest">
+            <button type="submit" {% if f.status != 'unprocessed' %}disabled title="Only unprocessed can be queued"{% endif %}>Ingest</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<p class="muted">No files registered. Scan after adding folders under <code>data/</code>.</p>
+{% endfor %}
+
+<script>
+  const es = new EventSource("/events/stream");
+  es.onmessage = function (ev) {
+    try {
+      const d = JSON.parse(ev.data);
+      if (d.type === "scan_complete") {
+        location.reload();
+        return;
+      }
+      if (d.type === "file_status") {
+        const row = document.querySelector('tr[data-file-id="' + d.file_id + '"]');
+        if (!row) {
+          location.reload();
+          return;
+        }
+        const st = row.querySelector(".status");
+        if (st) st.textContent = d.status;
+        if (d.last_error) {
+          row.title = d.last_error;
+        }
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+  };
+</script>
+{% endblock %}

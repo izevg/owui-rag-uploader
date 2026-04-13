@@ -1,0 +1,69 @@
+[project]
+name = "owui-uploader"
+version = "0.1.0"
+description = "Sidecar for ingesting local files into Open WebUI knowledge collections"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "taskiq>=0.11.0",
+    "httpx>=0.27.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "aiosqlite>=0.20.0",
+    "jinja2>=3.1.4",
+    "pydantic-settings>=2.6.0",
+    "redis>=5.2.0",
+    "taskiq-redis>=1.2.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "respx>=0.21.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+    "import-linter>=2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/owui_uploader"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+packages = ["owui_uploader"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.importlinter]
+root_package = "owui_uploader"
+
+[[tool.importlinter.contracts]]
+name = "Domain does not import adapters or db implementation details"
+type = "forbidden"
+source_modules = ["owui_uploader.domain"]
+forbidden_modules = ["owui_uploader.adapters", "owui_uploader.db"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters stay at the edge"
+type = "forbidden"
+source_modules = ["owui_uploader.adapters"]
+forbidden_modules = ["owui_uploader.routers"]

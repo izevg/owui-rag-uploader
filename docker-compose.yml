@@ -1,0 +1,43 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: sqlite+aiosqlite:////var/lib/owui/app.db
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+      - owui-db:/var/lib/owui
+    depends_on:
+      - redis
+
+  worker:
+    build: .
+    command:
+      - uv
+      - run
+      - taskiq
+      - worker
+      - owui_uploader.workers.broker:broker
+      - owui_uploader.workers.tasks
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: sqlite+aiosqlite:////var/lib/owui/app.db
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+      - owui-db:/var/lib/owui
+    depends_on:
+      - redis
+
+volumes:
+  owui-db:
