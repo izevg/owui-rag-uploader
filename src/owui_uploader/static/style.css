@@ -99,3 +99,13 @@ button:disabled {
 button:hover:not(:disabled) {
   background: #2563eb;
 }
+
+td.actions {
+  white-space: nowrap;
+}
+
+.inline-form {
+  display: inline-block;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}

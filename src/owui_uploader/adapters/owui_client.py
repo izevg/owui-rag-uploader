@@ -25,6 +25,10 @@ class OwuiNetworkError(OwuiError):
     """Transport/HTTP layer failure (timeouts, connection)."""
 
 
+def _is_retryable_status_code(code: int) -> bool:
+    return code == 429 or 500 <= code < 600
+
+
 class OwuiClient:
     def __init__(
         self,
@@ -39,6 +43,9 @@ class OwuiClient:
         self._upload_timeout = settings.owui_upload_timeout_sec
         self._add_timeout = settings.owui_add_timeout_sec
         self._status_req_timeout = settings.owui_status_request_timeout_sec
+        self._max_retries = settings.owui_http_max_retries
+        self._retry_base = settings.owui_http_retry_base_sec
+        self._retry_max = settings.owui_http_retry_max_sec
         self._cid = correlation_id
 
     def _log(self, level: int, msg: str, *args: object) -> None:
@@ -55,32 +62,86 @@ class OwuiClient:
             h["Content-Type"] = "application/json"
         return h
 
+    async def _sleep_backoff(self, attempt: int) -> None:
+        delay = min(self._retry_max, self._retry_base * (2**attempt))
+        self._log(
+            logging.WARNING,
+            "OWUI transient error; sleeping %.1fs before retry (attempt %s)",
+            delay,
+            attempt + 1,
+        )
+        await asyncio.sleep(delay)
+
     async def upload_file(self, path: Path) -> str:
-        try:
-            content = path.read_bytes()
-        except OSError as e:
-            raise OwuiError(f"Cannot read file: {e}") from e
-        try:
-            async with httpx.AsyncClient(timeout=self._upload_timeout) as client:
-                response = await client.post(
-                    f"{self._base}/api/v1/files/",
-                    headers=self._headers(),
-                    files={"file": (path.name, content, "application/octet-stream")},
+        url = f"{self._base}/api/v1/files/"
+        for attempt in range(self._max_retries + 1):
+            try:
+                with path.open("rb") as fh:
+                    async with httpx.AsyncClient(timeout=self._upload_timeout) as client:
+                        response = await client.post(
+                            url,
+                            headers=self._headers(),
+                            files={"file": (path.name, fh, "application/octet-stream")},
+                        )
+            except OSError as e:
+                raise OwuiError(f"Cannot read file: {e}") from e
+            except httpx.HTTPError as e:
+                if attempt < self._max_retries:
+                    await self._sleep_backoff(attempt)
+                    continue
+                raise OwuiNetworkError(f"Upload request failed: {e}") from e
+
+            if response.status_code == 200:
+                data: dict[str, Any] = response.json()
+                file_id = data.get("id")
+                if not file_id:
+                    raise OwuiError("Upload response missing id")
+                return str(file_id)
+
+            if _is_retryable_status_code(response.status_code) and attempt < self._max_retries:
+                self._log(
+                    logging.WARNING,
+                    "upload HTTP %s: %s",
+                    response.status_code,
+                    response.text[:500],
                 )
-        except httpx.HTTPError as e:
-            raise OwuiNetworkError(f"Upload request failed: {e}") from e
-        if response.status_code != 200:
-            self._log(
-                logging.WARNING,
-                "upload failed: %s",
-                response.text,
-            )
+                await self._sleep_backoff(attempt)
+                continue
+
+            self._log(logging.WARNING, "upload failed: %s", response.text)
             raise OwuiError(f"Upload failed: {response.status_code} {response.text}")
-        data: dict[str, Any] = response.json()
-        file_id = data.get("id")
-        if not file_id:
-            raise OwuiError("Upload response missing id")
-        return str(file_id)
+
+        raise RuntimeError("upload_file: retry loop exhausted")
+
+    async def _get_process_status_response(
+        self, client: httpx.AsyncClient, owui_file_id: str
+    ) -> httpx.Response:
+        url = f"{self._base}/api/v1/files/{owui_file_id}/process/status"
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = await client.get(url, headers=self._headers())
+            except httpx.HTTPError as e:
+                if attempt < self._max_retries:
+                    await self._sleep_backoff(attempt)
+                    continue
+                raise OwuiNetworkError(f"Status poll failed: {e}") from e
+
+            if response.status_code == 200:
+                return response
+
+            if _is_retryable_status_code(response.status_code) and attempt < self._max_retries:
+                self._log(
+                    logging.WARNING,
+                    "process/status HTTP %s: %s",
+                    response.status_code,
+                    response.text[:500],
+                )
+                await self._sleep_backoff(attempt)
+                continue
+
+            return response
+
+        raise RuntimeError("_get_process_status_response: retry loop exhausted")
 
     async def wait_processing_complete(
         self,
@@ -97,14 +158,9 @@ class OwuiClient:
                     await on_poll_tick()
                 if loop.time() > deadline:
                     raise OwuiError("File processing timed out")
-                try:
-                    response = await client.get(
-                        f"{self._base}/api/v1/files/{owui_file_id}/process/status",
-                        headers=self._headers(),
-                    )
-                    response.raise_for_status()
-                except httpx.HTTPError as e:
-                    raise OwuiNetworkError(f"Status poll failed: {e}") from e
+                response = await self._get_process_status_response(client, owui_file_id)
+                if response.status_code != 200:
+                    raise OwuiError(f"Status poll failed: {response.status_code} {response.text}")
                 data: dict[str, Any] = response.json()
                 status = data.get("status")
                 if status == OWUI_FILE_STATUS_COMPLETED:
@@ -115,15 +171,34 @@ class OwuiClient:
                 await asyncio.sleep(self._poll_interval)
 
     async def add_file_to_knowledge(self, knowledge_id: str, file_id: str) -> dict[str, Any]:
-        try:
-            async with httpx.AsyncClient(timeout=self._add_timeout) as client:
-                response = await client.post(
-                    f"{self._base}/api/v1/knowledge/{knowledge_id}/file/add",
-                    headers=self._headers(json_body=True),
-                    json={"file_id": file_id},
+        url = f"{self._base}/api/v1/knowledge/{knowledge_id}/file/add"
+        for attempt in range(self._max_retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=self._add_timeout) as client:
+                    response = await client.post(
+                        url,
+                        headers=self._headers(json_body=True),
+                        json={"file_id": file_id},
+                    )
+            except httpx.HTTPError as e:
+                if attempt < self._max_retries:
+                    await self._sleep_backoff(attempt)
+                    continue
+                raise OwuiNetworkError(f"Add to knowledge request failed: {e}") from e
+
+            if response.status_code == 200:
+                return cast(dict[str, Any], response.json())
+
+            if _is_retryable_status_code(response.status_code) and attempt < self._max_retries:
+                self._log(
+                    logging.WARNING,
+                    "add to knowledge HTTP %s: %s",
+                    response.status_code,
+                    response.text[:500],
                 )
-        except httpx.HTTPError as e:
-            raise OwuiNetworkError(f"Add to knowledge request failed: {e}") from e
-        if response.status_code != 200:
+                await self._sleep_backoff(attempt)
+                continue
+
             raise OwuiError(f"Add to knowledge failed: {response.status_code} {response.text}")
-        return cast(dict[str, Any], response.json())
+
+        raise RuntimeError("add_file_to_knowledge: retry loop exhausted")

@@ -22,7 +22,7 @@
         <th>Size</th>
         <th class="status">Status</th>
         <th>OWUI file</th>
-        <th></th>
+        <th>Actions</th>
       </tr>
     </thead>
     <tbody>
@@ -32,9 +32,12 @@
         <td>{{ f.size_bytes }}</td>
         <td class="status-cell"><span class="status" title="{{ f.status }}">{{ status_label(f.status) }}</span></td>
         <td class="mono owui-id">{% if f.owui_file_id %}{{ f.owui_file_id }}{% else %}—{% endif %}</td>
-        <td>
-          <form method="post" action="/admin/files/{{ f.id }}/ingest">
-            <button type="submit" {% if f.status != 'unprocessed' %}disabled title="Only unprocessed can be queued"{% endif %}>Ingest</button>
+        <td class="actions">
+          <form method="post" action="/admin/files/{{ f.id }}/ingest" class="inline-form">
+            <button type="submit" {% if f.status != status_unprocessed %}disabled title="Only unprocessed can be queued"{% endif %}>Ingest</button>
+          </form>
+          <form method="post" action="/admin/files/{{ f.id }}/continue" class="inline-form">
+            <button type="submit" {% if not can_continue(f) %}disabled title="Resume when OWUI file id exists and status is failed (network or Open WebUI)"{% endif %}>Continue</button>
           </form>
         </td>
       </tr>

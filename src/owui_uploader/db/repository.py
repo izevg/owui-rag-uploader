@@ -63,6 +63,29 @@ class FileRepository:
         await self._session.commit()
         return await self.get_by_id(file_id)
 
+    async def try_claim_for_continue(self, file_id: int) -> FileRecord | None:
+        """Atomically move FAILED_NETWORK/FAILED_OWUI (with owui_file_id) -> PROCESSING_OWUI."""
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(FileRecord)
+                .where(
+                    FileRecord.id == file_id,
+                    FileRecord.status.in_(
+                        (FileStatus.FAILED_NETWORK.value, FileStatus.FAILED_OWUI.value)
+                    ),
+                    FileRecord.owui_file_id.is_not(None),
+                    FileRecord.owui_file_id != "",
+                )
+                .values(status=FileStatus.PROCESSING_OWUI.value, last_error=None)
+            ),
+        )
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return None
+        await self._session.commit()
+        return await self.get_by_id(file_id)
+
     async def set_status(
         self,
         file_id: int,

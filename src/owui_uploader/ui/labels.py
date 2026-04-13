@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from owui_uploader.domain.file_status import FileStatus
+from owui_uploader.db.models import FileRecord
+from owui_uploader.domain.file_status import FileStatus, may_continue_pipeline
 
 FILE_STATUS_DISPLAY: dict[str, str] = {
     FileStatus.UNPROCESSED.value: "Queued",
@@ -18,3 +19,7 @@ FILE_STATUS_DISPLAY: dict[str, str] = {
 
 def label_file_status(value: str) -> str:
     return FILE_STATUS_DISPLAY.get(value, value)
+
+
+def file_may_continue(record: FileRecord) -> bool:
+    return may_continue_pipeline(FileStatus(record.status), record.owui_file_id)

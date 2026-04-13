@@ -17,6 +17,7 @@ def settings() -> Settings:
         webui_token="tok",
         owui_poll_interval_sec=0.01,
         owui_poll_timeout_sec=1.0,
+        owui_http_max_retries=0,
     )
 
 
@@ -70,6 +71,30 @@ async def test_add_to_knowledge_premature_returns_400(settings: Settings) -> Non
     client = OwuiClient(settings, correlation_id="t-add")
     with pytest.raises(OwuiError, match="Add to knowledge failed: 400"):
         await client.add_file_to_knowledge("k1", "file-1")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_upload_retries_503_then_ok(tmp_path: Path) -> None:
+    settings = Settings(
+        webui_url="http://owui",
+        webui_token="tok",
+        owui_poll_interval_sec=0.01,
+        owui_poll_timeout_sec=1.0,
+        owui_http_max_retries=4,
+        owui_http_retry_base_sec=0.0,
+        owui_http_retry_max_sec=0.0,
+    )
+    f = tmp_path / "r.txt"
+    f.write_bytes(b"z")
+    respx.post("http://owui/api/v1/files/").mock(
+        side_effect=[
+            httpx.Response(503, text="busy"),
+            httpx.Response(200, json={"id": "file-retry"}),
+        ]
+    )
+    client = OwuiClient(settings)
+    assert await client.upload_file(f) == "file-retry"
 
 
 @pytest.mark.asyncio
